@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TMS Pallet Label Maker</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: Arial, Helvetica, sans-serif; background: #eef1f5; color: #111; }
+  .app { max-width: 520px; margin: 0 auto; padding: 12px; }
+  h1 { font-size: 20px; margin: 6px 0 12px; }
+  .card { background: #fff; border-radius: 10px; padding: 12px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .card h2 { font-size: 16px; margin: 0 0 8px; }
+  label { display: block; font-size: 13px; font-weight: bold; margin: 8px 0 3px; }
+  input, select { width: 100%; font-size: 16px; padding: 9px; border: 1px solid #bbb; border-radius: 6px; }
+  .row2 { display: flex; gap: 8px; } .row2 > div { flex: 1; }
+  button { width: 100%; font-size: 16px; padding: 12px; margin-top: 10px; border: 0; border-radius: 8px; background: #0b5cad; color: #fff; font-weight: bold; }
+  button.sec { background: #5a6675; } button.warn { background: #b3261e; }
+  details summary { font-weight: bold; cursor: pointer; }
+  .note { font-size: 12px; color: #555; margin-top: 6px; }
+  .msg { padding: 10px; border-radius: 6px; margin-top: 8px; font-size: 14px; display: none; }
+  .msg.err { background: #fde2e1; color: #8a1c14; display: block; }
+  .msg.ok { background: #e1f5e4; color: #1d5e2a; display: block; }
+  #preview { overflow-x: auto; }
+  .label { width: 4in; height: 6in; margin: 0 auto 16px; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+  .label svg { width: 4in; height: 6in; display: block; }
+
+  @page { size: 4in 6in; margin: 0; }
+  @media print {
+    body { background: #fff; }
+    .no-print { display: none !important; }
+    .app { max-width: none; padding: 0; }
+    #preview { overflow: visible; }
+    .label { margin: 0; box-shadow: none; page-break-after: always; break-after: page; }
+    .label:last-child { page-break-after: auto; break-after: auto; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="no-print">
+    <h1>TMS Pallet Label Maker</h1>
+    <div id="storewarn" class="msg err" style="display:none"><b>Settings and log are NOT saved in this view.</b> The serial number resets when you close or reload the page. Before each SSCC run, open Settings and type the correct Next Serial (last SSCC in your log + 1). After each run, tap Download Log (CSV). Never reuse a serial.</div>
+
+    <div class="card">
+      <details>
+        <summary>Settings (GS1 prefix, serial, ship-from)</summary>
+        <label>GS1 Company Prefix</label>
+        <input id="prefix" inputmode="numeric">
+        <div class="row2">
+          <div><label>Extension Digit</label><input id="ext" inputmode="numeric" maxlength="1"></div>
+          <div><label>Next Serial</label><input id="serial" inputmode="numeric"></div>
+        </div>
+        <div class="note">Only used for SSCC labels. Use a different extension digit on each device (for example PC = 0, phone = 1) so two devices can never make the same SSCC. Do not lower the next serial.</div>
+        <label>Ship From - Company</label><input id="from_name">
+        <label>Ship From - Address</label><input id="from_addr1">
+        <label>Ship From - City/Prov/Postal</label><input id="from_city">
+        <button class="sec" onclick="saveSettings()">Save Settings</button>
+      </details>
+    </div>
+
+    <div class="card">
+      <h2>Order</h2>
+      <label>Customer / Brand (prints as "NAME c/o")</label><input id="cust" placeholder="EVERY MAN JACK">
+      <div class="row2">
+        <div><label>Sales Order # *</label><input id="so" placeholder="S11180-04"></div>
+        <div><label>Delivery PO *</label><input id="po" placeholder="4887902377"></div>
+      </div>
+      <label>Item #</label><input id="item" placeholder="1020275299">
+      <label>Item Description</label><input id="desc" placeholder="24ct PDQ Harry Potter Body Wash CANADA">
+    </div>
+
+    <div class="card">
+      <h2>Ship To / Consignee</h2>
+      <label>Name *</label><input id="to_name" placeholder="D028 Pickering Harmony Main SLoc">
+      <label>Store # (optional, prints in a black bar)</label><input id="store" placeholder="2471916380028">
+      <label>Address 1</label><input id="to_addr1" placeholder="1400 Church Street South">
+      <label>Address 2 (optional)</label><input id="to_addr2">
+      <label>City, Prov, Country Postal *</label><input id="to_city" placeholder="Pickering, ON, CA L1W 4C1">
+    </div>
+
+    <div class="card">
+      <h2>Pallets</h2>
+      <div class="row2">
+        <div><label>Total Order Qty *</label><input id="total_qty" inputmode="numeric" oninput="updateCalc()"></div>
+        <div><label>Pallet Pattern * (units per full pallet)</label><input id="pattern" inputmode="numeric" oninput="updateCalc()"></div>
+      </div>
+      <div id="calc" class="note" style="font-size:14px;font-weight:bold;color:#0b5cad"></div>
+      <label>Label Type</label>
+      <select id="ltype">
+        <option value="NON">Non-SSCC (standard pallet label)</option>
+        <option value="SSCC">SSCC (adds a GS1 SSCC barcode to each pallet)</option>
+      </select>
+      <button onclick="generate()">Generate Labels</button>
+      <div id="msg" class="msg"></div>
+    </div>
+
+    <div class="card" id="actions" style="display:none">
+      <h2>Labels Ready</h2>
+      <button onclick="savePDF()">Download PDF</button>
+      <button class="sec" onclick="sharePDF()">Share PDF (email, Drive, WhatsApp...)</button>
+      <button class="sec" onclick="openPDF()">Open PDF in new tab</button>
+      <button class="sec" onclick="window.print()">Print (browser dialog)</button>
+      <div class="note">Printing: paper size 4x6 in, scale 100% / Actual size. Never "Fit to page".</div>
+    </div>
+
+    <div class="card">
+      <h2>Pallet Log</h2>
+      <div id="logcount" class="note"></div>
+      <button class="sec" onclick="downloadLog()">Download Log (CSV)</button>
+      <button class="warn" onclick="clearLog()">Clear Log</button>
+    </div>
+  </div>
+
+  <div id="preview"></div>
+</div>
+
+<script>
+/* ---------- Code 128 patterns (values 0-106) ---------- */
+const P = ["212222","222122","222221","121223","121322","131222","122213","122312","132212","221213",
+"221312","231212","112232","122132","122231","113222","123122","123221","223211","221132",
+"221231","213212","223112","312131","311222","321122","321221","312212","322112","322211",
+"212123","212321","232121","111323","131123","131321","112313","132113","132311","211313",
+"231113","231311","112133","112331","132131","113123","113321","133121","313121","211331",
+"231131","213113","213311","213131","311123","311321","331121","312113","312311","332111",
+"314111","221411","431111","111224","111422","121124","121421","141122","141221","112214",
+"112412","122114","122411","142112","142211","241211","221114","413111","241112","134111",
+"111242","121142","121241","114212","124112","124211","411212","421112","421211","212141",
+"214121","412121","111143","111341","131141","114113","114311","411113","411311","113141",
+"114131","311141","411131","211412","211214","211232","2331112"];
+
+/* GS1-128 (FNC1 first) value list for numeric data such as "00" + SSCC */
+function gs1Values(data) {
+  const isD = c => c >= "0" && c <= "9";
+  const run = i => { let n = 0; while (i + n < data.length && isD(data[i + n])) n++; return n; };
+  const v = []; let i = 0, set;
+  if (run(0) >= 2) { v.push(105); set = "C"; } else { v.push(104); set = "B"; }
+  v.push(102);
+  while (i < data.length) {
+    if (set === "C") {
+      if (run(i) >= 2) { v.push(parseInt(data.substr(i, 2), 10)); i += 2; }
+      else { v.push(100); set = "B"; }
+    } else {
+      const r = run(i);
+      if (r >= 4) {
+        if (r % 2) { v.push(data.charCodeAt(i) - 32); i++; }
+        v.push(99); set = "C";
+      } else {
+        const cc = data.charCodeAt(i);
+        if (cc < 32 || cc > 126) throw new Error("Unsupported character in barcode");
+        v.push(cc - 32); i++;
+      }
+    }
+  }
+  let sum = v[0];
+  for (let k = 1; k < v.length; k++) sum += v[k] * k;
+  v.push(sum % 103); v.push(106);
+  return v;
+}
+
+/* ---------- GS1 helpers ---------- */
+function checkDigit(body) {
+  let t = 0;
+  [...body].reverse().forEach((d, i) => t += +d * (i % 2 === 0 ? 3 : 1));
+  return String((10 - t % 10) % 10);
+}
+function buildSSCC(ext, prefix, serial) {
+  if (!/^\d$/.test(ext) || !/^\d{6,12}$/.test(prefix)) throw new Error("Check the extension digit and GS1 company prefix in Settings.");
+  const refLen = 16 - prefix.length;
+  if (serial >= Math.pow(10, refLen)) throw new Error("SSCC serial range is used up for this prefix.");
+  const body = ext + prefix + String(serial).padStart(refLen, "0");
+  return body + checkDigit(body);
+}
+function fmtSSCC(s, pl) { return `(00) ${s[0]} ${s.slice(1, 1 + pl)} ${s.slice(1 + pl, 17)} ${s[17]}`; }
+
+/* ---------- Text measuring (Helvetica-Bold widths, same as Arial Bold) ---------- */
+const HB = [278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,
+556,556,556,556,556,556,556,556,556,556,
+333,333,584,584,584,611,975,
+722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,
+333,278,333,584,556,333,
+556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,
+389,280,389,584];
+function cw(ch) { const c = ch.charCodeAt(0); if (c === 183) return 278; if (c >= 32 && c <= 126) return HB[c - 32]; return 556; }
+function tw(s, size) { let t = 0; for (const ch of String(s)) t += cw(ch); return t * size / 1000; }
+function fit(s, max, min, w) { const u = tw(s, 1); if (!u) return max; return Math.max(min, Math.min(max, w / u)); }
+const clean = s => String(s).replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[\u2013\u2014]/g, "-");
+const f2 = n => Number(n).toFixed(2);
+
+/* ---------- Label layout: 4x6 in = 288 x 432 pt, black and white, all bold ---------- */
+function buildLabel(g, o) {
+  const out = [], L = 12.5, RX = 279.5, MID = 146.3, ss = o.useSSCC;
+  const rect = (x, y, w, h, fill, stroke) => out.push({ t: "r", x, y, w, h, fill, stroke });
+  const line = (x1, y1, x2, y2, lw) => out.push({ t: "l", x1, y1, x2, y2, lw });
+  const text = (s, x, y, size, col, al) => {
+    s = String(s); const w = tw(s, size);
+    if (al === "c") x -= w / 2; else if (al === "r") x -= w;
+    out.push({ t: "t", s, x, y, size, col, w });
+  };
+  const bars = (data, x, y, w, h) => {
+    const wd = gs1Values(data).map(v => P[v]).join("").split("").map(Number);
+    let tot = 20; wd.forEach(v => tot += v);
+    const u = w / tot; let cx = 10;
+    wd.forEach((v, i) => { if (i % 2 === 0) rect(x + cx * u, y, v * u, h, "k"); cx += v; });
+  };
+
+  // Header band
+  rect(0, 0, 288, 24, "k");
+  text("SHIP FROM", L, 16.5, 11.5, "w");
+  text("SALES ORDER", RX, 16.5, 11.5, "w", "r");
+
+  // Ship from + sales order
+  const soSize = fit(g.so, 21, 12, 120), soW = tw(g.so, soSize);
+  text(g.so, RX, 41.2, soSize, "k", "r");
+  if (g.cust) { const s = g.cust + " c/o"; text(s, L, 41.2, fit(s, 14.5, 9, RX - L - soW - 8), "k"); }
+  [g.from_name, g.from_addr1, g.from_city].forEach((s, i) => { if (s) text(s, L, 55.5 + i * 12.65, fit(s, 12.2, 7, RX - L), "k"); });
+  line(0, 85.5, 288, 85.5, 1.5);
+
+  // Ship to
+  text("SHIP TO / CONSIGNEE", L, 99, 11.5, "k");
+  text(g.to_name, L, 115, fit(g.to_name, 16, 9, RX - L), "k");
+  let ay = 133;
+  if (g.store) {
+    const s = "STORE " + g.store, sz = fit(s, 11.5, 8, 250), bw = tw(s, sz) + 12.7;
+    rect(L - 0.5, 121.4, bw, 17.1, "k");
+    text(s, L + 6, 134, sz, "w");
+    ay = 151;
+  }
+  const a1 = g.to_addr2 ? g.to_addr1 + ", " + g.to_addr2 : g.to_addr1;
+  [a1, g.to_city].forEach((s, i) => { if (s) text(s, L, ay + i * 12.7, fit(s, 12.2, 7, RX - L), "k"); });
+  line(0, 170.2, 288, 170.2, 1.5);
+
+  // PO / Item / Qty / Total pallets
+  text("DELIVERY PO", L, 183.8, 11.5, "k");
+  text("ITEM", 156.4, 183.8, 11.5, "k");
+  text(g.po, L, 205.2, fit(g.po, 19.5, 10, MID - L - 6), "k");
+  text(g.item, 156.4, 205.2, fit(g.item, 19.5, 10, RX - 156.4), "k");
+  line(0, 211.4, 288, 211.4, 1.2);
+  text("ORDER QTY", L, 225.2, 11.5, "k");
+  text("TOTAL PALLETS", 156.4, 225.2, 11.5, "k");
+  text(g.total_qty, L, 246, fit(g.total_qty, 19.5, 10, MID - L - 6), "k");
+  text(o.total, 156.4, 246, 19.5, "k");
+  line(MID, 170.2, MID, 253.4, 1.5);
+  line(0, 253.4, 288, 253.4, 1.5);
+
+  // Description
+  if (g.desc) text(g.desc, 144, 271.5, fit(g.desc, 15, 7, 272), "k", "c");
+
+  // QTY ON PALLET / PALLET headers
+  rect(0, 279.2, MID, 27.3, "k");
+  text("QTY ON PALLET", 18.5, 298.5, 13.5, "w");
+  text("PALLET", 217.2, 298.5, 13.5, "k", "c");
+  line(0, 306.5, 288, 306.5, 1.5);
+
+  // Big numbers
+  const numBot = ss ? 364 : 409.2, base = ss ? 346.5 : 378, maxSz = ss ? 50 : 80;
+  const qs = String(g.qty), ps = String(o.n).padStart(Math.max(2, String(o.total).length), "0");
+  text(qs, 73.2, base, fit(qs, maxSz, 10, 124), "k", "c");
+  text(ps, 217.2, base, fit(ps, maxSz, 10, 124), "k", "c");
+  const lab = g.partial ? "PARTIAL" : "FULL", lsz = ss ? 11 : 14.5, bh = ss ? 16 : 22.8, by = ss ? 345.5 : 377.5;
+  const bw = tw(lab, lsz) + (ss ? 10 : 14), tb = by + bh - (ss ? 4.6 : 6.4);
+  rect(73.2 - bw / 2, by, bw, bh, g.partial ? "k" : "w", 1.4);
+  text(lab, 73.2, tb, lsz, g.partial ? "w" : "k", "c");
+  text("OF " + o.total, 217.2, tb, ss ? 11 : 15, "k", "c");
+  line(MID, 279.2, MID, numBot, 1.5);
+  line(0, numBot, 288, numBot, 1.5);
+
+  // Bottom: footer line, or SSCC barcode
+  if (ss) {
+    bars("00" + o.sscc, 18, 369, 252, 38);
+    text(o.hr, 144, 423, 12, "k", "c");
+  } else {
+    const ft = [g.cust, g.so, "PO " + g.po].filter(Boolean).join(" \u00b7 ");
+    text(ft, 144, 425, fit(ft, 13, 7, 272), "k", "c");
+  }
+  rect(0.75, 0.75, 286.5, 430.5, null, 1.5);
+  return out;
+}
+
+function toSVG(prims) {
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 288 432" width="4in" height="6in" shape-rendering="crispEdges" style="display:block;background:#fff">`;
+  prims.forEach(p => {
+    if (p.t === "r") {
+      const fill = p.fill === "k" ? "#000" : p.fill === "w" ? "#fff" : "none";
+      s += `<rect x="${f2(p.x)}" y="${f2(p.y)}" width="${f2(p.w)}" height="${f2(p.h)}" fill="${fill}"` + (p.stroke ? ` stroke="#000" stroke-width="${p.stroke}"` : "") + `/>`;
+    } else if (p.t === "l") {
+      s += `<line x1="${p.x1}" y1="${p.y1}" x2="${p.x2}" y2="${p.y2}" stroke="#000" stroke-width="${p.lw}"/>`;
+    } else {
+      s += `<text x="${f2(p.x)}" y="${f2(p.y)}" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="${f2(p.size)}" fill="${p.col === "w" ? "#fff" : "#000"}" textLength="${f2(p.w)}" lengthAdjust="spacingAndGlyphs">${esc(p.s)}</text>`;
+    }
+  });
+  return s + "</svg>";
+}
+
+/* ---------- PDF (built inside the app, no print dialog needed) ---------- */
+function pdfStr(s) { return String(s).replace(/[\\()]/g, "\\$&").replace(/\u00b7/g, "\\267").replace(/[^\x20-\x7e]/g, "?"); }
+function toPDFPage(prims) {
+  const H = 432, o = [];
+  prims.forEach(p => {
+    if (p.t === "r") {
+      if (p.fill) o.push(`${p.fill === "k" ? "0" : "1"} g ${f2(p.x)} ${f2(H - p.y - p.h)} ${f2(p.w)} ${f2(p.h)} re f`);
+      if (p.stroke) o.push(`0 G ${p.stroke} w ${f2(p.x)} ${f2(H - p.y - p.h)} ${f2(p.w)} ${f2(p.h)} re S`);
+    } else if (p.t === "l") {
+      o.push(`0 G ${p.lw} w ${p.x1} ${f2(H - p.y1)} m ${p.x2} ${f2(H - p.y2)} l S`);
+    } else {
+      o.push(`${p.col === "w" ? "1" : "0"} g BT /F2 ${f2(p.size)} Tf ${f2(p.x)} ${f2(H - p.y)} Td (${pdfStr(p.s)}) Tj ET`);
+    }
+  });
+  return o.join("\n");
+}
+function buildPDF(pages) {
+  const objs = [], add = s => objs.push(s);
+  add("<< /Type /Catalog /Pages 2 0 R >>");
+  add("");
+  add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+  add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
+  const kids = [];
+  pages.forEach(c => {
+    const cid = add(`<< /Length ${c.length} >>\nstream\n${c}\nendstream`);
+    const pid = add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 288 432] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${cid} 0 R >>`);
+    kids.push(pid + " 0 R");
+  });
+  objs[1] = `<< /Type /Pages /Kids [${kids.join(" ")}] /Count ${kids.length} >>`;
+  let out = "%PDF-1.4\n"; const offs = [];
+  objs.forEach((s, i) => { offs.push(out.length); out += `${i + 1} 0 obj\n${s}\nendobj\n`; });
+  const x = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offs.map(v => String(v).padStart(10, "0") + " 00000 n \n").join("") +
+    `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF`;
+  const bytes = new Uint8Array(out.length);
+  for (let i = 0; i < out.length; i++) bytes[i] = out.charCodeAt(i) & 255;
+  return new Blob([bytes], { type: "application/pdf" });
+}
+
+/* ---------- Storage (falls back to memory when the viewer blocks localStorage) ---------- */
+const DEF = { prefix: "0614141", ext: "1", serial: 1,
+  from_name: "Turn-key Merchandising Solutions Inc.", from_addr1: "2600 Drew Road", from_city: "Mississauga, ON L4T 3M5" };
+const mem = {};
+let persistent = true;
+const store = {
+  get(k) { try { const v = window.localStorage.getItem(k); return v === null ? (mem[k] ?? null) : v; } catch (e) { persistent = false; return mem[k] ?? null; } },
+  set(k, v) { mem[k] = v; try { window.localStorage.setItem(k, v); } catch (e) { persistent = false; } },
+  del(k) { delete mem[k]; try { window.localStorage.removeItem(k); } catch (e) { persistent = false; } }
+};
+const cfg = () => Object.assign({}, DEF, JSON.parse(store.get("tms_ship_cfg") || "{}"));
+const putCfg = c => store.set("tms_ship_cfg", JSON.stringify(c));
+const getLog = () => JSON.parse(store.get("tms_pallet_log") || "[]");
+const $ = id => document.getElementById(id);
+
+function loadSettings() {
+  const c = cfg();
+  ["prefix", "ext", "serial", "from_name", "from_addr1", "from_city"].forEach(k => $(k).value = c[k]);
+  $("logcount").textContent = getLog().length + " pallet(s) logged" + (persistent ? " on this device." : " this session only.");
+  $("storewarn").style.display = persistent ? "none" : "block";
+}
+function saveSettings() {
+  const c = cfg(), newSerial = parseInt($("serial").value, 10);
+  if (!(newSerial >= 1)) return showMsg("Next serial must be 1 or more.", true);
+  if (newSerial < c.serial && !confirm("Lowering the serial can reuse SSCCs. Continue?")) return;
+  Object.assign(c, { prefix: $("prefix").value.trim(), ext: $("ext").value.trim(), serial: newSerial,
+    from_name: $("from_name").value, from_addr1: $("from_addr1").value, from_city: $("from_city").value });
+  putCfg(c); showMsg("Settings saved.");
+}
+function showMsg(t, err) { const m = $("msg"); m.textContent = t; m.className = "msg " + (err ? "err" : "ok"); }
+
+/* ---------- Pallet calculation ---------- */
+function makePlan(totalQty, pattern) {
+  const full = Math.floor(totalQty / pattern), rem = totalQty % pattern, plan = [];
+  for (let i = 0; i < full; i++) plan.push(pattern);
+  if (rem) plan.push(rem);
+  return plan;
+}
+function describePlan(totalQty, pattern) {
+  const full = Math.floor(totalQty / pattern), rem = totalQty % pattern, parts = [];
+  if (full) parts.push(full + " full pallet" + (full > 1 ? "s" : "") + " of " + pattern);
+  if (rem) parts.push("1 partial of " + rem);
+  const n = full + (rem ? 1 : 0);
+  return parts.join(" + ") + " = " + n + " pallet" + (n > 1 ? "s" : "");
+}
+function updateCalc() {
+  const tq = parseInt($("total_qty").value, 10), pt = parseInt($("pattern").value, 10);
+  $("calc").textContent = (tq >= 1 && pt >= 1) ? describePlan(tq, pt) : "";
+}
+
+/* ---------- Generate ---------- */
+let lastSO = "", lastPDF = null;
+function generate() {
+  try {
+    const c = cfg(), f = {};
+    ["cust","so","po","item","desc","to_name","store","to_addr1","to_addr2","to_city","total_qty","pattern"].forEach(k => f[k] = clean($(k).value.trim()));
+    Object.assign(f, { from_name: clean(c.from_name), from_addr1: clean(c.from_addr1), from_city: clean(c.from_city) });
+    const req = { so: "Sales Order #", po: "Delivery PO", to_name: "Ship To Name", to_city: "Ship To City/Prov/Postal" };
+    const miss = Object.keys(req).filter(k => !f[k]).map(k => req[k]);
+    if (miss.length) throw new Error("Please fill in: " + miss.join(", "));
+    const tq = parseInt(f.total_qty, 10), pt = parseInt(f.pattern, 10);
+    if (!(tq >= 1)) throw new Error("Total order qty must be 1 or more.");
+    if (!(pt >= 1)) throw new Error("Pallet pattern must be 1 or more.");
+    f.total_qty = String(tq);
+    const plan = makePlan(tq, pt), total = plan.length, useSSCC = $("ltype").value === "SSCC";
+
+    let serial = c.serial; const svgs = [], pages = [], rows = [];
+    const now = new Date(), ts = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" +
+      String(now.getDate()).padStart(2, "0") + " " + now.toTimeString().slice(0, 8);
+    for (let n = 1; n <= total; n++) {
+      const pq = plan[n - 1], g = Object.assign({}, f, { qty: String(pq), partial: pq < pt });
+      let sscc = "", hr = "";
+      if (useSSCC) { sscc = buildSSCC(c.ext, c.prefix, serial); hr = fmtSSCC(sscc, c.prefix.length); serial++; }
+      const prims = buildLabel(g, { n, total, useSSCC, sscc, hr });
+      svgs.push('<div class="label">' + toSVG(prims) + "</div>");
+      pages.push(toPDFPage(prims));
+      rows.push([ts, sscc, f.so, f.po, n + "/" + total, f.to_name, f.item, g.qty, useSSCC ? "SSCC" : "Non-SSCC"]);
+    }
+    $("preview").innerHTML = svgs.join("");
+    c.serial = serial; putCfg(c);
+    store.set("tms_pallet_log", JSON.stringify(getLog().concat(rows)));
+    lastSO = f.so; lastPDF = buildPDF(pages);
+    $("serial").value = serial; loadSettings();
+    $("actions").style.display = "block";
+    showMsg(total + " label(s) created (" + describePlan(tq, pt) + "). Scroll down to preview.");
+  } catch (e) { showMsg(e.message, true); }
+}
+
+/* ---------- PDF buttons ---------- */
+const pdfName = () => `${lastSO.replace(/[^A-Za-z0-9_-]/g, "_")}_labels.pdf`;
+function savePDF() {
+  if (!lastPDF) return;
+  try {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(lastPDF); a.download = pdfName();
+    document.body.appendChild(a); a.click(); a.remove();
+    showMsg("PDF download started. If nothing downloaded, use Share PDF.");
+  } catch (e) { showMsg("Download blocked: " + e.message + ". Try Share PDF.", true); }
+}
+function openPDF() {
+  if (!lastPDF) return;
+  const w = window.open(URL.createObjectURL(lastPDF), "_blank");
+  if (!w) showMsg("The new tab was blocked. Try Share PDF.", true);
+}
+async function sharePDF() {
+  if (!lastPDF) return;
+  try {
+    const file = new File([lastPDF], pdfName(), { type: "application/pdf" });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: pdfName() });
+    else showMsg("Sharing is not available in this view.", true);
+  } catch (e) { if (e.name !== "AbortError") showMsg("Share blocked: " + e.message, true); }
+}
+
+/* ---------- Log ---------- */
+function download(name, text, type) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; document.body.appendChild(a); a.click(); a.remove();
+}
+function downloadLog() {
+  const head = ["timestamp","sscc","sales_order","delivery_po","pallet","ship_to","item","qty_on_pallet","label_type"];
+  const q = v => `"${String(v).replace(/"/g, '""')}"`;
+  const csv = [head].concat(getLog()).map(r => r.map(q).join(",")).join("\r\n");
+  download("pallet_log_phone.csv", csv, "text/csv");
+}
+function clearLog() {
+  if (confirm("Download the log first? Clearing cannot be undone. Clear now?")) {
+    store.del("tms_pallet_log"); loadSettings();
+  }
+}
+loadSettings();
+</script>
+</body>
+</html>
